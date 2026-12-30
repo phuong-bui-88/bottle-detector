@@ -3,8 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Nhận diện chai</title>
-<meta name="claude:search" content="Trang web dùng camera hoặc ảnh để nhận diện cái chai và đồ vật khác. Người dùng đưa đồ vật trước camera, trang khoanh khung và ghi tên bằng tiếng Việt. A live camera bottle and object detector.">
+<title>Quay video bằng tay</title>
 <style>
 :root{--bg:#f5f7f6;--card:#fff;--fg:#14201c;--mut:#5b6b65;--ac:#0b7a53;--line:#d8e0dc}
 @media(prefers-color-scheme:dark){:root{--bg:#0e1412;--card:#18211e;--fg:#eaf2ee;--mut:#9db0a8;--ac:#2fbf86;--line:#2a3833}}
@@ -13,106 +12,127 @@ body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,sans-
 main{max-width:560px;margin:auto;padding:16px}
 h1{font-size:22px;margin:4px 0}
 p{margin:4px 0;color:var(--mut)}
-#stage{position:relative;margin:12px 0;background:#000;border-radius:16px;overflow:hidden;min-height:260px;display:flex;align-items:center;justify-content:center}
-#view{width:100%;display:block}
-#hint{position:absolute;color:#cfd8d4;text-align:center;padding:20px}
-#result{font-size:20px;font-weight:700;text-align:center;padding:12px;border:2px solid var(--line);border-radius:12px;background:var(--card)}
-#result.yes{border-color:var(--ac);color:var(--ac)}
+#stage{position:relative;margin:12px 0;background:#000;border-radius:16px;overflow:hidden;min-height:260px}
+#cam{width:100%;display:block;max-height:65vh;object-fit:contain}
+#cam.mirror{transform:scaleX(-1)}
+#rec{position:absolute;top:10px;left:10px;background:#d32f2f;color:#fff;font-weight:700;padding:4px 12px;border-radius:99px}
+#state{font-size:19px;font-weight:700;text-align:center;padding:12px;border:2px solid var(--line);border-radius:12px;background:var(--card)}
 .row{display:flex;gap:8px;margin:10px 0}
-button,.btn{flex:1;font:inherit;font-weight:600;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);text-align:center;cursor:pointer}
+button,a.btn{flex:1;font:inherit;font-weight:600;padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--fg);text-align:center;cursor:pointer;text-decoration:none}
 button.main{background:var(--ac);border-color:var(--ac);color:#fff}
 button:disabled{opacity:.5}
-label.chk{display:flex;gap:8px;align-items:center}
+.clip{margin:14px 0;padding:10px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.clip video{width:100%;max-height:50vh;border-radius:8px;background:#000}
 </style>
 </head>
 <body>
 <main>
-<h1>Nhận diện chai</h1>
-<p id="status" role="status">Đang tải mô hình (khoảng 18 MB)…</p>
-<div id="stage"><canvas id="view" width="4" height="3"></canvas><div id="hint">Bấm “Bật camera” rồi đưa cái chai vào khung hình</div></div>
-<div id="result" aria-live="polite">Chưa quét</div>
-<div class="row"><button class="main" id="start" disabled>Bật camera</button><button id="flip" disabled>Đổi camera</button></div>
-<div class="row"><label class="btn">Chụp / chọn ảnh<input id="file" type="file" accept="image/*" hidden></label></div>
-<label class="chk"><input type="checkbox" id="only" checked> Chỉ tìm cái chai</label>
-<p>Hình ảnh được xử lý ngay trên máy của bạn, không gửi đi đâu.</p>
+<h1>Quay video bằng tay</h1>
+<p id="status" role="status">Bấm “Bật camera” để bắt đầu.</p>
+<div id="stage"><video id="cam" playsinline muted></video><div id="rec" hidden></div></div>
+<div id="state" aria-live="polite">Camera đang tắt</div>
+<div class="row"><button class="main" id="start">Bật camera</button><button id="flip" disabled>Đổi camera</button></div>
+<div class="row"><button id="manual" disabled>Quay / dừng bằng nút</button></div>
+<p>Đưa bàn tay vào khung hình rồi rút ra: bắt đầu quay. Đưa tay vào lần nữa: dừng quay.</p>
+<p>Video nằm trên máy bạn, không gửi đi đâu. Hãy lưu trước khi đóng trang.</p>
+<div id="clips"></div>
 </main>
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
 <script>
-const VI=Object.fromEntries(("person:người|bicycle:xe đạp|car:ô tô|motorcycle:xe máy|airplane:máy bay|bus:xe buýt|train:tàu hỏa|truck:xe tải|boat:thuyền|traffic light:đèn giao thông|fire hydrant:trụ cứu hỏa|stop sign:biển dừng|parking meter:đồng hồ đỗ xe|bench:ghế dài|bird:chim|cat:mèo|dog:chó|horse:ngựa|sheep:cừu|cow:bò|elephant:voi|bear:gấu|zebra:ngựa vằn|giraffe:hươu cao cổ|backpack:ba lô|umbrella:ô dù|handbag:túi xách|tie:cà vạt|suitcase:va li|frisbee:đĩa ném|skis:ván trượt tuyết|snowboard:ván tuyết|sports ball:quả bóng|kite:diều|baseball bat:gậy bóng chày|baseball glove:găng bóng chày|skateboard:ván trượt|surfboard:ván lướt sóng|tennis racket:vợt tennis|bottle:cái chai|wine glass:ly rượu|cup:cái cốc|fork:nĩa|knife:dao|spoon:thìa|bowl:cái bát|banana:chuối|apple:táo|sandwich:bánh mì kẹp|orange:cam|broccoli:bông cải xanh|carrot:cà rốt|hot dog:bánh mì xúc xích|pizza:pizza|donut:bánh vòng|cake:bánh kem|chair:ghế|couch:ghế sofa|potted plant:chậu cây|bed:giường|dining table:bàn ăn|toilet:bồn cầu|tv:ti vi|laptop:máy tính xách tay|mouse:chuột máy tính|remote:điều khiển|keyboard:bàn phím|cell phone:điện thoại|microwave:lò vi sóng|oven:lò nướng|toaster:máy nướng bánh|sink:bồn rửa|refrigerator:tủ lạnh|book:sách|clock:đồng hồ|vase:bình hoa|scissors:kéo|teddy bear:gấu bông|hair drier:máy sấy tóc|toothbrush:bàn chải đánh răng").split("|").map(s=>s.split(":")));
-const $=id=>document.getElementById(id),cv=$("view"),cx=cv.getContext("2d");
-const video=document.createElement("video");video.muted=true;video.playsInline=true;
-let model,stream,facing="environment",run=0,photo=null;
-function draw(src,w,h,preds){
-  cv.width=w;cv.height=h;cx.drawImage(src,0,0,w,h);$("hint").hidden=true;
-  const list=$("only").checked?preds.filter(p=>p.class==="bottle"):preds;
-  const fs=Math.max(14,w/28);cx.lineWidth=Math.max(3,w/160);cx.font="bold "+fs+"px system-ui";
-  for(const p of list){
-    const[x,y,bw,bh]=p.bbox,c=p.class==="bottle"?"#2fbf86":"#ffb020",t=(VI[p.class]||p.class)+" "+Math.round(p.score*100)+"%";
-    cx.strokeStyle=c;cx.strokeRect(x,y,bw,bh);
-    const ty=Math.max(0,y-fs-8);cx.fillStyle=c;cx.fillRect(x,ty,cx.measureText(t).width+10,fs+8);cx.fillStyle="#000";cx.fillText(t,x+5,ty+fs);
-  }
-  const n=list.filter(p=>p.class==="bottle").length,r=$("result");
-  r.className=n?"yes":"";
-  r.textContent=n?"✓ Đây là cái chai"+(n>1?" ("+n+" chai)":""):(!$("only").checked&&list.length?"Thấy: "+[...new Set(list.map(p=>VI[p.class]||p.class))].join(", "):"Chưa thấy cái chai");
+const $=id=>document.getElementById(id),cam=$("cam");
+let stream,facing="user",run=0,hands,recorder,startedAt=0,timer,wake;
+let seen=0,missed=0,present=false,armed=false,lockUntil=0,count=0;
+const say=t=>$("state").textContent=t;
+const idle=()=>say("✋ Đưa tay qua để bắt đầu quay");
+function startRec(){
+  if(!stream||recorder)return;
+  if(!window.MediaRecorder){say("Trình duyệt này không ghi hình được. Hãy cập nhật iOS.");return;}
+  const type=["video/mp4","video/webm;codecs=vp8,opus","video/webm"].find(t=>MediaRecorder.isTypeSupported(t));
+  const chunks=[],r=new MediaRecorder(stream,type?{mimeType:type}:undefined);
+  r.ondataavailable=e=>e.data.size&&chunks.push(e.data);
+  r.onstop=()=>addClip(new Blob(chunks,{type:r.mimeType||type}));
+  r.start(1000);recorder=r;startedAt=Date.now();
+  $("rec").hidden=false;tick();timer=setInterval(tick,500);
+  say("Đang quay. ✋ Đưa tay qua để dừng");
 }
-const detect=src=>model.detect(src,20,0.4);
+function tick(){const s=Math.floor((Date.now()-startedAt)/1000);$("rec").textContent="● "+Math.floor(s/60)+":"+String(s%60).padStart(2,"0");}
+function stopRec(){
+  if(!recorder)return;
+  recorder.stop();recorder=null;clearInterval(timer);$("rec").hidden=true;
+  if(stream)idle();
+}
+function addClip(blob){
+  if(!blob.size)return;
+  const ext=blob.type.includes("mp4")?"mp4":"webm",name="video-"+Date.now()+"."+ext,url=URL.createObjectURL(blob);
+  const file=new File([blob],name,{type:blob.type.split(";")[0]});
+  const box=document.createElement("div");box.className="clip";
+  box.innerHTML='<b></b><video controls playsinline></video><div class="row"><button class="main">Lưu vào điện thoại</button><a class="btn">Tải về</a></div>';
+  box.querySelector("b").textContent="Video "+(++count)+" ("+(blob.size/1048576).toFixed(1)+" MB)";
+  box.querySelector("video").src=url;
+  const a=box.querySelector("a");a.href=url;a.download=name;
+  const save=box.querySelector("button");
+  if(navigator.canShare?.({files:[file]}))save.onclick=()=>navigator.share({files:[file]}).catch(e=>{if(e.name!=="AbortError")$("status").textContent="Không mở được bảng chia sẻ. Hãy bấm “Tải về”.";});
+  else save.remove();
+  $("clips").prepend(box);
+}
+// Bắt đầu khi tay rút ra (để tay không lọt vào đầu video), dừng khi tay đưa vào
+function onHand(found){
+  if(found){seen++;missed=0;}else{missed++;seen=0;}
+  if(!present&&seen>=3){
+    present=true;
+    if(Date.now()<lockUntil)return;
+    if(recorder){stopRec();lockUntil=Date.now()+2000;}
+    else{armed=true;say("Đã thấy tay. Rút tay ra để bắt đầu quay");}
+  }else if(present&&missed>=4){
+    present=false;
+    if(armed){armed=false;startRec();lockUntil=Date.now()+1500;}
+  }
+}
+async function loadHands(){
+  if(hands)return;
+  if(!window.Hands)throw new Error("không tải được thư viện");
+  const h=new Hands({locateFile:f=>"https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/"+f});
+  h.setOptions({maxNumHands:1,modelComplexity:0,minDetectionConfidence:0.6,minTrackingConfidence:0.5});
+  h.onResults(r=>{if(stream)onHand(!!r.multiHandLandmarks?.length);});
+  await h.initialize();hands=h;
+}
 async function loop(id){
   while(id===run){
-    if(video.readyState>=2){const p=await detect(video);if(id!==run)return;draw(video,video.videoWidth,video.videoHeight,p);}
-    await new Promise(requestAnimationFrame);
+    if(cam.readyState>=2){
+      try{await hands.send({image:cam});}
+      catch(e){$("status").textContent="Nhận diện tay bị lỗi: "+e.message+". Bạn vẫn quay được bằng nút.";return;}
+    }
+    await new Promise(r=>setTimeout(r,80));
   }
 }
-function stop(){run++;stream?.getTracks().forEach(t=>t.stop());stream=null;$("start").textContent="Bật camera";$("flip").disabled=true;}
+function stop(){
+  run++;stopRec();stream?.getTracks().forEach(t=>t.stop());stream=null;cam.srcObject=null;
+  wake?.release().catch(()=>{});wake=null;seen=missed=0;present=armed=false;
+  $("start").textContent="Bật camera";$("flip").disabled=$("manual").disabled=true;say("Camera đang tắt");
+}
 async function start(){
-  stop();photo=null;const id=run;$("status").textContent="Đang mở camera…";
+  stop();const id=run;$("start").disabled=true;$("status").textContent="Đang mở camera…";
+  const video={facingMode:facing,width:{ideal:1280}};
   try{
-    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280}},audio:false});
-    if(id!==run){s.getTracks().forEach(t=>t.stop());return;}
-    stream=s;video.srcObject=s;await video.play();
-  }catch(e){stop();$("status").textContent="Không mở được camera ở đây. Hãy mở trang bằng Safari và cho phép camera, hoặc dùng nút “Chụp / chọn ảnh”.";return;}
-  $("status").textContent="Camera đang bật";$("start").textContent="Tắt camera";$("flip").disabled=false;loop(run);
+    let s;
+    try{s=await navigator.mediaDevices.getUserMedia({video,audio:true});}
+    catch{s=await navigator.mediaDevices.getUserMedia({video});}
+    if(id!==run){s.getTracks().forEach(t=>t.stop());$("start").disabled=false;return;}
+    stream=s;cam.srcObject=s;cam.classList.toggle("mirror",facing==="user");await cam.play();
+  }catch{stop();$("start").disabled=false;$("status").textContent="Không mở được camera. Hãy mở bằng Safari và cho phép camera.";return;}
+  $("start").disabled=false;$("start").textContent="Tắt camera";$("flip").disabled=$("manual").disabled=false;
+  navigator.wakeLock?.request("screen").then(w=>wake=w).catch(()=>{});
+  const sound=stream.getAudioTracks().length?"có tiếng":"không có tiếng (chưa cho phép micro)";
+  say("Đang tải nhận diện tay…");$("status").textContent="Camera đang bật, "+sound+".";
+  try{await loadHands();}
+  catch(e){say("Dùng nút để quay");$("status").textContent="Không tải được nhận diện tay: "+e.message+". Hãy tải lại trang.";return;}
+  if(id!==run)return;
+  if(!recorder)idle();loop(id);
 }
-$("start").onclick=()=>{if(stream){stop();$("status").textContent="Đã tắt camera";}else start();};
+$("start").onclick=()=>{if(stream){stop();$("status").textContent="Đã tắt camera.";}else start();};
 $("flip").onclick=()=>{facing=facing==="user"?"environment":"user";start();};
-$("file").onchange=async e=>{
-  const f=e.target.files[0];e.target.value="";if(!f||!model)return;
-  stop();const img=new Image();img.src=URL.createObjectURL(f);
-  try{await img.decode();}catch{$("status").textContent="Không đọc được ảnh này.";return;}
-  const k=Math.min(1,1280/Math.max(img.width,img.height)),c=document.createElement("canvas");
-  c.width=img.width*k;c.height=img.height*k;c.getContext("2d").drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(img.src);
-  $("status").textContent="Đang nhận diện ảnh…";
-  photo={c,p:await detect(c)};draw(c,c.width,c.height,photo.p);$("status").textContent="Đã nhận diện ảnh";
-};
-$("only").onchange=()=>{if(photo)draw(photo.c,photo.c.width,photo.c.height,photo.p);};
-async function download(url,onBytes){
-  const res=await fetch(url);
-  if(!res.ok)throw new Error(url+" lỗi "+res.status);
-  if(!res.body){const buf=await res.arrayBuffer();onBytes(buf.byteLength);return new Uint8Array(buf);}
-  const reader=res.body.getReader(),parts=[];let size=0;
-  for(;;){const{done,value}=await reader.read();if(done)break;parts.push(value);size+=value.length;onBytes(value.length);}
-  const out=new Uint8Array(size);let at=0;for(const p of parts){out.set(p,at);at+=p.length;}
-  return out;
-}
-(async()=>{
-  const st=$("status");let step="Tải thư viện";
-  try{
-    if(!window.tf||!window.cocoSsd)throw new Error("không tải được thư viện từ cdn.jsdelivr.net");
-    step="Tải mô hình";st.textContent="Đang tải mô hình… 0%";
-    const json=await(await fetch("model/model.json")).json();
-    const names=json.weightsManifest.flatMap(g=>g.paths),specs=json.weightsManifest.flatMap(g=>g.weights);
-    const total=specs.reduce((n,w)=>n+w.shape.reduce((x,y)=>x*y,1)*4,0);
-    let got=0;
-    const onBytes=n=>{got+=n;st.textContent="Đang tải mô hình… "+Math.min(100,Math.floor(got/total*100))+"% ("+(got/1048576).toFixed(1)+"/"+(total/1048576).toFixed(1)+" MB)";};
-    const files=[];
-    for(const name of names)files.push(await download("model/"+name,onBytes));
-    const weights=new Uint8Array(got);let at=0;for(const f of files){weights.set(f,at);at+=f.length;}
-    step="Khởi động mô hình";st.textContent="Đã tải 100%. Đang khởi động mô hình…";
-    const handler={load:async()=>({modelTopology:json.modelTopology,weightSpecs:specs,weightData:weights.buffer,format:json.format,generatedBy:json.generatedBy,convertedBy:json.convertedBy,signature:json.signature,userDefinedMetadata:json.userDefinedMetadata})};
-    model=await cocoSsd.load({base:"mobilenet_v2",modelUrl:handler});
-    st.textContent="Sẵn sàng";$("start").disabled=false;
-  }catch(e){st.textContent=step+" bị lỗi: "+e.message+". Hãy tải lại trang.";}
-})();
+$("manual").onclick=()=>{armed=false;recorder?stopRec():startRec();};
+document.addEventListener("visibilitychange",()=>{if(document.hidden&&stream){stop();$("status").textContent="Camera đã tắt vì bạn rời trang.";}});
 </script>
 </body>
 </html>
