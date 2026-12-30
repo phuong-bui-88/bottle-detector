@@ -85,11 +85,33 @@ $("file").onchange=async e=>{
   photo={c,p:await detect(c)};draw(c,c.width,c.height,photo.p);$("status").textContent="Đã nhận diện ảnh";
 };
 $("only").onchange=()=>{if(photo)draw(photo.c,photo.c.width,photo.c.height,photo.p);};
+async function download(url,onBytes){
+  const res=await fetch(url);
+  if(!res.ok)throw new Error(url+" lỗi "+res.status);
+  if(!res.body){const buf=await res.arrayBuffer();onBytes(buf.byteLength);return new Uint8Array(buf);}
+  const reader=res.body.getReader(),parts=[];let size=0;
+  for(;;){const{done,value}=await reader.read();if(done)break;parts.push(value);size+=value.length;onBytes(value.length);}
+  const out=new Uint8Array(size);let at=0;for(const p of parts){out.set(p,at);at+=p.length;}
+  return out;
+}
 (async()=>{
+  const st=$("status");let step="Tải thư viện";
   try{
-    model=await cocoSsd.load({base:"mobilenet_v2",modelUrl:"model/model.json"});
-    $("status").textContent="Sẵn sàng";$("start").disabled=false;
-  }catch(e){$("status").textContent="Không tải được mô hình. Kiểm tra mạng rồi tải lại trang.";}
+    if(!window.tf||!window.cocoSsd)throw new Error("không tải được thư viện từ cdn.jsdelivr.net");
+    step="Tải mô hình";st.textContent="Đang tải mô hình… 0%";
+    const json=await(await fetch("model/model.json")).json();
+    const names=json.weightsManifest.flatMap(g=>g.paths),specs=json.weightsManifest.flatMap(g=>g.weights);
+    const total=specs.reduce((n,w)=>n+w.shape.reduce((x,y)=>x*y,1)*4,0);
+    let got=0;
+    const onBytes=n=>{got+=n;st.textContent="Đang tải mô hình… "+Math.min(100,Math.floor(got/total*100))+"% ("+(got/1048576).toFixed(1)+"/"+(total/1048576).toFixed(1)+" MB)";};
+    const files=[];
+    for(const name of names)files.push(await download("model/"+name,onBytes));
+    const weights=new Uint8Array(got);let at=0;for(const f of files){weights.set(f,at);at+=f.length;}
+    step="Khởi động mô hình";st.textContent="Đã tải 100%. Đang khởi động mô hình…";
+    const handler={load:async()=>({modelTopology:json.modelTopology,weightSpecs:specs,weightData:weights.buffer,format:json.format,generatedBy:json.generatedBy,convertedBy:json.convertedBy,signature:json.signature,userDefinedMetadata:json.userDefinedMetadata})};
+    model=await cocoSsd.load({base:"mobilenet_v2",modelUrl:handler});
+    st.textContent="Sẵn sàng";$("start").disabled=false;
+  }catch(e){st.textContent=step+" bị lỗi: "+e.message+". Hãy tải lại trang.";}
 })();
 </script>
 </body>
